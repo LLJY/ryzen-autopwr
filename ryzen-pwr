@@ -1,0 +1,116 @@
+#!/bin/bash
+#
+# ryzen-pwr - Automatic power profile switching for Ryzen APUs
+#
+
+set -euo pipefail
+
+CONFIG="/etc/ryzen-pwr.conf"
+RYZENADJ="/usr/bin/ryzenadj"
+LOCKFILE="/run/ryzen-pwr.lock"
+
+# Check dependencies
+command -v jq &>/dev/null || { echo "Error: jq is required" >&2; exit 1; }
+[[ -f "$CONFIG" ]] || { echo "Error: Config not found: $CONFIG" >&2; exit 1; }
+
+# Load config values
+cfg() { jq -r "$1" "$CONFIG"; }
+
+LOG_DIR=$(cfg '.log_dir')
+mkdir -p "$LOG_DIR" 2>/dev/null || LOG_DIR="/tmp"
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_DIR/ryzen-pwr.log"
+}
+
+acquire_lock() {
+    exec 9>"$LOCKFILE"
+    if ! flock -w 10 9; then
+        log "Error: Could not acquire lock"
+        exit 1
+    fi
+}
+
+get_ac_state() {
+    cat /sys/class/power_supply/AC0/online 2>/dev/null || echo "0"
+}
+
+set_cpu_freq() {
+    local target="$1"
+    for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+        [[ -d "$policy" ]] || continue
+        local freq="$target"
+        [[ "$freq" == "max" ]] && freq=$(cat "$policy/cpuinfo_max_freq")
+        echo "$freq" > "$policy/scaling_max_freq" 2>/dev/null || true
+    done
+}
+
+apply_ac_profile() {
+    acquire_lock
+    local power=$(cfg '.ac.power_limit')
+    local fast=$(cfg '.ac.fast_limit')
+    local slow=$(cfg '.ac.slow_limit')
+    local temp=$(cfg '.common.temp_limit')
+    local skin=$(cfg '.common.skin_temp_limit')
+    local apu_skin=$(cfg '.common.apu_skin_temp')
+
+    log "Applying AC profile (${power}mW)"
+    
+    "$RYZENADJ" \
+        --stapm-limit="$power" \
+        --fast-limit="$fast" \
+        --slow-limit="$slow" \
+        --tctl-temp="$temp" \
+        --skin-temp-limit="$skin" \
+        --apu-skin-temp="$apu_skin" \
+        --max-performance \
+        >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
+
+    set_cpu_freq "max"
+    log "AC profile applied"
+}
+
+apply_battery_profile() {
+    acquire_lock
+    local power=$(cfg '.battery.power_limit')
+    local fast=$(cfg '.battery.fast_limit')
+    local slow=$(cfg '.battery.slow_limit')
+    local max_freq=$(cfg '.battery.max_freq')
+    local temp=$(cfg '.common.temp_limit')
+    local skin=$(cfg '.common.skin_temp_limit')
+    local apu_skin=$(cfg '.common.apu_skin_temp')
+
+    log "Applying battery profile (${power}mW, max ${max_freq}kHz)"
+    
+    "$RYZENADJ" \
+        --stapm-limit="$power" \
+        --fast-limit="$fast" \
+        --slow-limit="$slow" \
+        --tctl-temp="$temp" \
+        --skin-temp-limit="$skin" \
+        --apu-skin-temp="$apu_skin" \
+        --power-saving \
+        >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
+
+    set_cpu_freq "$max_freq"
+    log "Battery profile applied"
+}
+
+show_status() {
+    local ac=$(get_ac_state)
+    echo "AC: $([ "$ac" = "1" ] && echo "Connected" || echo "Disconnected")"
+    echo ""
+    echo "AC Profile:      $(cfg '.ac.power_limit')mW"
+    echo "Battery Profile: $(cfg '.battery.power_limit')mW / $(cfg '.battery.max_freq')kHz"
+    echo ""
+    echo "Recent logs:"
+    tail -3 "$LOG_DIR/ryzen-pwr.log" 2>/dev/null || echo "  None"
+}
+
+case "${1:-auto}" in
+    ac)      apply_ac_profile ;;
+    bat*)    apply_battery_profile ;;
+    status)  show_status ;;
+    auto)    [[ "$(get_ac_state)" == "1" ]] && apply_ac_profile || apply_battery_profile ;;
+    *)       echo "Usage: ryzen-pwr [ac|battery|status|auto]"; exit 1 ;;
+esac
