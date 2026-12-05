@@ -19,6 +19,7 @@ post_install() {
     echo ":: Commands:"
     echo "::   ryzen-pwr ac       - Apply AC profile"
     echo "::   ryzen-pwr battery  - Apply battery profile"
+    echo "::   ryzen-pwr sav      - Apply explicit SAV profile"
     echo "::   ryzen-pwr status   - Show current status"
 }
 

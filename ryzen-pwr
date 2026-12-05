@@ -55,7 +55,7 @@ apply_ac_profile() {
     local apu_skin=$(cfg '.common.apu_skin_temp')
 
     log "Applying AC profile (${power}mW)"
-    
+
     "$RYZENADJ" \
         --stapm-limit="$power" \
         --fast-limit="$fast" \
@@ -96,12 +96,39 @@ apply_battery_profile() {
     log "Battery profile applied"
 }
 
+apply_sav_profile() {
+    acquire_lock
+    local power=$(cfg '.sav.power_limit // 10000')
+    local fast=$(cfg '.sav.fast_limit // 10000')
+    local slow=$(cfg '.sav.slow_limit // 10000')
+    local max_freq=$(cfg '.sav.max_freq // 3300000')
+    local temp=$(cfg '.common.temp_limit')
+    local skin=$(cfg '.common.skin_temp_limit')
+    local apu_skin=$(cfg '.common.apu_skin_temp')
+
+    log "Applying SAV profile (${power}mW, max ${max_freq}kHz)"
+
+    "$RYZENADJ" \
+        --stapm-limit="$power" \
+        --fast-limit="$fast" \
+        --slow-limit="$slow" \
+        --tctl-temp="$temp" \
+        --skin-temp-limit="$skin" \
+        --apu-skin-temp="$apu_skin" \
+        --power-saving \
+        >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
+
+    set_cpu_freq "$max_freq"
+    log "SAV profile applied"
+}
+
 show_status() {
     local ac=$(get_ac_state)
     echo "AC: $([ "$ac" = "1" ] && echo "Connected" || echo "Disconnected")"
     echo ""
     echo "AC Profile:      $(cfg '.ac.power_limit')mW"
     echo "Battery Profile: $(cfg '.battery.power_limit')mW / $(cfg '.battery.max_freq')kHz"
+    echo "SAV Profile:     $(cfg '.sav.power_limit // 10000')mW / $(cfg '.sav.max_freq // 3300000')kHz (explicit)"
     echo ""
     echo "Recent logs:"
     tail -3 "$LOG_DIR/ryzen-pwr.log" 2>/dev/null || echo "  None"
@@ -110,7 +137,8 @@ show_status() {
 case "${1:-auto}" in
     ac)      apply_ac_profile ;;
     bat*)    apply_battery_profile ;;
+    sav)     apply_sav_profile ;;
     status)  show_status ;;
     auto)    [[ "$(get_ac_state)" == "1" ]] && apply_ac_profile || apply_battery_profile ;;
-    *)       echo "Usage: ryzen-pwr [ac|battery|status|auto]"; exit 1 ;;
+    *)       echo "Usage: ryzen-pwr [ac|battery|sav|status|auto]"; exit 1 ;;
 esac

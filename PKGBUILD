@@ -1,8 +1,8 @@
 # Maintainer: Lucas Lee Jing Yi <lucasleeeeeeeee@gmail.com>
 
-pkgname=ryzen-autopwr
+pkgname=ryzen-pwr
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Automatic power profile switching for Ryzen APUs based on AC state"
 arch=('any')
 url='https://github.com/LLJY/ryzen-autopwr'
@@ -20,8 +20,8 @@ source=(
     'ryzen-pwr-resume.service'
     'ryzen_smu.conf'
 )
-sha256sums=('6e772aa276a351b595aa75be7aa1ba18f4acc41896b358ba90fabcd66bd645ce'
-            '4b5706b63a0ed766d54b20c8d38c293b32fdc96f1daec59d0823633a90058902'
+sha256sums=('d3ce35663778287d15a9ff345af6966e0d166734ab83bfaf5b2fec31b87e2d3c'
+            '74c39fdbb8fa61ca60d9d0c6c2c30ff1703fa74188f94b735efabbc3f3acfc54'
             '74cf95be1650742dcced4a476559788987059ba11f33e5b9ba0b6b1c6a97e648'
             '3ae152045f58d0c75eedd650181b986a364731af9382a5ac8ed3cad59e43de48'
             'e6274e6ac9884e60e4574de20209b7f31863db56e3fdcc951409414af037da52'
