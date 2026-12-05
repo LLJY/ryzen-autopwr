@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply Ryzen power profile at boot and on power profile changes
+
+[Service]
+ExecStart=/usr/bin/ryzen-pwr watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

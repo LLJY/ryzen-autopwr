@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# ryzen-pwr - Automatic power profile switching for Ryzen APUs
+# ryzen-pwr - Ryzen APU power limits and Curve Optimizer that follow the power profile
 #
 
 set -euo pipefail
@@ -8,6 +8,8 @@ set -euo pipefail
 CONFIG="/etc/ryzen-pwr.conf"
 RYZENADJ="/usr/bin/ryzenadj"
 LOCKFILE="/run/ryzen-pwr.lock"
+# tlp-pd and power-profiles-daemon both serve this
+PPD=(org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles)
 
 # Check dependencies
 command -v jq &>/dev/null || { echo "Error: jq is required" >&2; exit 1; }
@@ -32,7 +34,30 @@ acquire_lock() {
 }
 
 get_ac_state() {
-    cat /sys/class/power_supply/AC0/online 2>/dev/null || echo "0"
+    local p
+    for p in /sys/class/power_supply/*; do
+        [[ $(cat "$p/type" 2>/dev/null) == Mains && $(cat "$p/online" 2>/dev/null) == 1 ]] && { echo 1; return; }
+    done
+    echo 0
+}
+
+# Active power profile (performance / balanced / power-saver), empty if no profile daemon runs.
+get_profile() {
+    # no auto-start: never (re)start a profile daemon that is stopped or disabled
+    busctl --auto-start=no get-property "${PPD[@]}" ActiveProfile 2>/dev/null | cut -d'"' -f2 || true
+}
+
+# Curve Optimizer all-core offset from config (e.g. -25). The SMU takes it as a
+# 20-bit two's complement value, so -25 is sent as 0xFFFE7 (1048551).
+co_arg() {
+    local co
+    co=$(cfg '.common.co_all // empty')
+    [[ -n "$co" ]] || return 0
+    if [[ "$co" =~ ^-?[0-9]+$ ]] && (( co >= -50 && co <= 30 )); then
+        echo "--set-coall=$(( co & 0xFFFFF ))"
+    else
+        log "Warning: ignoring co_all=$co, must be an integer in -50..30" >&2
+    fi
 }
 
 set_cpu_freq() {
@@ -64,6 +89,7 @@ apply_ac_profile() {
         --skin-temp-limit="$skin" \
         --apu-skin-temp="$apu_skin" \
         --max-performance \
+        $(co_arg) \
         >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
 
     set_cpu_freq "max"
@@ -90,6 +116,7 @@ apply_battery_profile() {
         --skin-temp-limit="$skin" \
         --apu-skin-temp="$apu_skin" \
         --power-saving \
+        $(co_arg) \
         >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
 
     set_cpu_freq "$max_freq"
@@ -116,19 +143,49 @@ apply_sav_profile() {
         --skin-temp-limit="$skin" \
         --apu-skin-temp="$apu_skin" \
         --power-saving \
+        $(co_arg) \
         >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
 
     set_cpu_freq "$max_freq"
     log "SAV profile applied"
 }
 
+# TLP's profiles mirror ours: performance = AC, balanced = battery, power-saver = SAV.
+# Without a profile daemon, go by AC state.
+apply_auto() {
+    case "$(get_profile)" in
+        performance) apply_ac_profile ;;
+        balanced)    apply_battery_profile ;;
+        power-saver) apply_sav_profile ;;
+        *) [[ "$(get_ac_state)" == "1" ]] && apply_ac_profile || apply_battery_profile ;;
+    esac
+}
+
+# Apply once at start (boot), then on every profile change. TLP reports AC
+# plug/unplug switches to the daemon too, so this covers those.
+watch_profile() {
+    local last= now
+    # gdbus prints a line per signal and per daemon (re)start; each one means re-check.
+    stdbuf -oL gdbus monitor --system --dest "${PPD[0]}" --object-path "${PPD[1]}" | while read -r _; do
+        now=$(get_profile)
+        # daemon stopping or restarting: keep what is applied until it is back
+        [[ -n "$now" || -z "$last" ]] || continue
+        now=${now:-ac$(get_ac_state)}
+        [[ "$now" != "$last" ]] || continue
+        # subshell drops the lock afterwards, so resume and manual runs aren't blocked
+        if ( apply_auto ); then last=$now; fi
+    done
+}
+
 show_status() {
     local ac=$(get_ac_state)
     echo "AC: $([ "$ac" = "1" ] && echo "Connected" || echo "Disconnected")"
+    echo "Power profile:   $(get_profile)"
     echo ""
     echo "AC Profile:      $(cfg '.ac.power_limit')mW"
     echo "Battery Profile: $(cfg '.battery.power_limit')mW / $(cfg '.battery.max_freq')kHz"
-    echo "SAV Profile:     $(cfg '.sav.power_limit // 10000')mW / $(cfg '.sav.max_freq // 3300000')kHz (explicit)"
+    echo "SAV Profile:     $(cfg '.sav.power_limit // 10000')mW / $(cfg '.sav.max_freq // 3300000')kHz"
+    echo "Curve Optimizer: $(cfg '.common.co_all // "not set"') all-core"
     echo ""
     echo "Recent logs:"
     tail -3 "$LOG_DIR/ryzen-pwr.log" 2>/dev/null || echo "  None"
@@ -139,6 +196,7 @@ case "${1:-auto}" in
     bat*)    apply_battery_profile ;;
     sav)     apply_sav_profile ;;
     status)  show_status ;;
-    auto)    [[ "$(get_ac_state)" == "1" ]] && apply_ac_profile || apply_battery_profile ;;
-    *)       echo "Usage: ryzen-pwr [ac|battery|sav|status|auto]"; exit 1 ;;
+    auto)    apply_auto ;;
+    watch)   watch_profile ;;
+    *)       echo "Usage: ryzen-pwr [ac|battery|sav|status|auto|watch]"; exit 1 ;;
 esac

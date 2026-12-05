@@ -1,6 +1,0 @@
-[Unit]
-Description=Apply Ryzen AC power profile
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/ryzen-pwr ac

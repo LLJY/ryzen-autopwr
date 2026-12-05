@@ -1,5 +1,0 @@
-# ryzen-pwr udev rules
-# Trigger systemd services on AC state change
-
-ACTION=="change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}="ryzen-pwr-ac.service"
-ACTION=="change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="0", TAG+="systemd", ENV{SYSTEMD_WANTS}="ryzen-pwr-battery.service"

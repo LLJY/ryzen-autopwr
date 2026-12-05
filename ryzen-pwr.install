@@ -1,7 +1,4 @@
 post_install() {
-    echo ":: Reloading udev rules..."
-    udevadm control --reload-rules 2>/dev/null || true
-    
     echo ":: Reloading systemd..."
     systemctl daemon-reload 2>/dev/null || true
     
@@ -11,15 +8,20 @@ post_install() {
     echo ":: Loading ryzen_smu module..."
     modprobe ryzen_smu 2>/dev/null || true
     
+    echo ":: Starting power profile watcher..."
+    systemctl enable ryzen-pwr-watch.service 2>/dev/null || true
+    systemctl restart ryzen-pwr-watch.service 2>/dev/null || true
+    
     echo ""
     echo ":: ryzen-pwr installed successfully!"
     echo ":: Configuration: /etc/ryzen-pwr.conf"
     echo ":: Logs: /var/log/ryzen-pwr/"
     echo ""
     echo ":: Commands:"
+    echo "::   ryzen-pwr auto     - Apply the profile matching the power profile"
     echo "::   ryzen-pwr ac       - Apply AC profile"
     echo "::   ryzen-pwr battery  - Apply battery profile"
-    echo "::   ryzen-pwr sav      - Apply explicit SAV profile"
+    echo "::   ryzen-pwr sav      - Apply SAV profile"
     echo "::   ryzen-pwr status   - Show current status"
 }
 
@@ -27,8 +29,11 @@ post_upgrade() {
     post_install
 }
 
-post_remove() {
+pre_remove() {
+    systemctl disable --now ryzen-pwr-watch.service 2>/dev/null || true
     systemctl disable ryzen-pwr-resume.service 2>/dev/null || true
-    udevadm control --reload-rules 2>/dev/null || true
+}
+
+post_remove() {
     systemctl daemon-reload 2>/dev/null || true
 }
