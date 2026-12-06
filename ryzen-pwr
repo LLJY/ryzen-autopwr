@@ -60,6 +60,23 @@ co_arg() {
     fi
 }
 
+# Settings shared by all profiles. Keys left out of the config are not sent:
+# ryzenadj does not support apu_skin_temp on Strix Point, for one.
+common_args() {
+    jq -r '.common | (.temp_limit // empty | "--tctl-temp=\(.)"),
+        (.skin_temp_limit // empty | "--skin-temp-limit=\(.)"),
+        (.apu_skin_temp // empty | "--apu-skin-temp=\(.)")' "$CONFIG"
+    co_arg
+}
+
+# ryzenadj applies every setting it can and fails if any one was refused; say which.
+run_ryzenadj() {
+    local out rc=0
+    out=$("$RYZENADJ" "$@" 2>&1) || rc=$?
+    echo "$out" >> "$LOG_DIR/ryzenadj.log"
+    (( rc == 0 )) || log "Warning: ryzenadj: $(grep -E 'not supported|rejected|Unable|[Ee]rr' <<<"$out" | paste -sd ';' -)"
+}
+
 set_cpu_freq() {
     local target="$1"
     for policy in /sys/devices/system/cpu/cpufreq/policy*; do
@@ -75,22 +92,15 @@ apply_ac_profile() {
     local power=$(cfg '.ac.power_limit')
     local fast=$(cfg '.ac.fast_limit')
     local slow=$(cfg '.ac.slow_limit')
-    local temp=$(cfg '.common.temp_limit')
-    local skin=$(cfg '.common.skin_temp_limit')
-    local apu_skin=$(cfg '.common.apu_skin_temp')
 
     log "Applying AC profile (${power}mW)"
 
-    "$RYZENADJ" \
+    run_ryzenadj \
         --stapm-limit="$power" \
         --fast-limit="$fast" \
         --slow-limit="$slow" \
-        --tctl-temp="$temp" \
-        --skin-temp-limit="$skin" \
-        --apu-skin-temp="$apu_skin" \
         --max-performance \
-        $(co_arg) \
-        >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
+        $(common_args)
 
     set_cpu_freq "max"
     log "AC profile applied"
@@ -102,22 +112,15 @@ apply_battery_profile() {
     local fast=$(cfg '.battery.fast_limit')
     local slow=$(cfg '.battery.slow_limit')
     local max_freq=$(cfg '.battery.max_freq')
-    local temp=$(cfg '.common.temp_limit')
-    local skin=$(cfg '.common.skin_temp_limit')
-    local apu_skin=$(cfg '.common.apu_skin_temp')
 
     log "Applying battery profile (${power}mW, max ${max_freq}kHz)"
-    
-    "$RYZENADJ" \
+
+    run_ryzenadj \
         --stapm-limit="$power" \
         --fast-limit="$fast" \
         --slow-limit="$slow" \
-        --tctl-temp="$temp" \
-        --skin-temp-limit="$skin" \
-        --apu-skin-temp="$apu_skin" \
         --power-saving \
-        $(co_arg) \
-        >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
+        $(common_args)
 
     set_cpu_freq "$max_freq"
     log "Battery profile applied"
@@ -129,22 +132,15 @@ apply_sav_profile() {
     local fast=$(cfg '.sav.fast_limit // 10000')
     local slow=$(cfg '.sav.slow_limit // 10000')
     local max_freq=$(cfg '.sav.max_freq // 3300000')
-    local temp=$(cfg '.common.temp_limit')
-    local skin=$(cfg '.common.skin_temp_limit')
-    local apu_skin=$(cfg '.common.apu_skin_temp')
 
     log "Applying SAV profile (${power}mW, max ${max_freq}kHz)"
 
-    "$RYZENADJ" \
+    run_ryzenadj \
         --stapm-limit="$power" \
         --fast-limit="$fast" \
         --slow-limit="$slow" \
-        --tctl-temp="$temp" \
-        --skin-temp-limit="$skin" \
-        --apu-skin-temp="$apu_skin" \
         --power-saving \
-        $(co_arg) \
-        >> "$LOG_DIR/ryzenadj.log" 2>&1 || log "Warning: ryzenadj failed"
+        $(common_args)
 
     set_cpu_freq "$max_freq"
     log "SAV profile applied"
